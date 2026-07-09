@@ -1,0 +1,105 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Block — Verifiable Election Prototype</title>
+<link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+<div class="shell">
+  <div class="topbar">
+    <div class="wordmark"><span class="dot"></span>Block</div>
+    <nav><a href="index.html">Elections</a></nav>
+  </div>
+
+  <h1>Create an election</h1>
+  <p class="lede">A research prototype demonstrating verifiable, tamper-evident vote recording without requiring voters to hold cryptographic keys. Every sealed batch of votes is committed into a hash-linked, signed block — visible on the verification page.</p>
+
+  <div class="card">
+    <label for="title">Election title</label>
+    <input type="text" id="title" placeholder="e.g. Department of Computer Science — Faculty Rep 2026" />
+
+    <label for="description">Description (optional)</label>
+    <textarea id="description" placeholder="Short context for voters"></textarea>
+
+    <label>Candidates</label>
+    <div id="candidateRows"></div>
+    <button type="button" id="addCandidate" class="ghost">+ Add candidate</button>
+
+    <div style="margin-top:20px;">
+      <button type="button" id="createBtn" class="primary">Create election</button>
+    </div>
+    <div id="createNotice"></div>
+  </div>
+
+  <h2>All elections</h2>
+  <div id="electionList"></div>
+</div>
+
+<script src="app.js"></script>
+<script>
+const rows = document.getElementById("candidateRows");
+function addCandidateRow(name = "") {
+  const row = el("div", { class: "repeatable-row" }, [
+    el("input", { type: "text", placeholder: "Candidate name", value: name }),
+  ]);
+  rows.appendChild(row);
+}
+addCandidateRow();
+addCandidateRow();
+document.getElementById("addCandidate").addEventListener("click", () => addCandidateRow());
+
+document.getElementById("createBtn").addEventListener("click", async () => {
+  const title = document.getElementById("title").value.trim();
+  const description = document.getElementById("description").value.trim();
+  const candidates = [...rows.querySelectorAll("input")]
+    .map((i) => i.value.trim())
+    .filter(Boolean)
+    .map((name) => ({ name }));
+
+  const notice = document.getElementById("createNotice");
+  notice.innerHTML = "";
+  if (!title) return notice.appendChild(el("div", { class: "notice error" }, "Give the election a title."));
+  if (candidates.length < 2) return notice.appendChild(el("div", { class: "notice error" }, "Add at least two candidates."));
+
+  try {
+    const { election } = await api("POST", "/api/elections", { title, description, candidates });
+    location.href = `admin.html?election=${election.id}`;
+  } catch (e) {
+    notice.appendChild(el("div", { class: "notice error" }, e.message));
+  }
+});
+
+async function loadElections() {
+  const container = document.getElementById("electionList");
+  const { elections } = await api("GET", "/api/elections");
+  if (elections.length === 0) {
+    container.appendChild(el("div", { class: "empty-state" }, "No elections yet — create one above."));
+    return;
+  }
+  elections
+    .slice()
+    .reverse()
+    .forEach((e) => {
+      const card = el("div", { class: "card" }, [
+        el("div", { style: "display:flex; justify-content:space-between; align-items:start;" }, [
+          el("div", {}, [
+            el("div", { class: "card-title" }, e.title),
+            el("div", { class: "card-meta" }, `${e.candidateCount} candidates · ${e.voteCount} votes cast · created ${fmtTime(e.createdAt)}`),
+          ]),
+          el("span", { class: `badge ${e.status}` }, [el("span", { class: "dot" }), e.status]),
+        ]),
+        el("div", { style: "margin-top:14px; display:flex; gap:8px;" }, [
+          el("a", { href: `admin.html?election=${e.id}` }, el("button", {}, "Manage")),
+          el("a", { href: `verify.html?election=${e.id}` }, el("button", {}, "Verify chain")),
+          el("a", { href: `results.html?election=${e.id}` }, el("button", {}, "Results")),
+        ]),
+      ]);
+      container.appendChild(card);
+    });
+}
+loadElections();
+</script>
+</body>
+</html>

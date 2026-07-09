@@ -1,0 +1,132 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Cast your vote — Block</title>
+<link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+<div class="shell" style="max-width: 640px;">
+  <div class="topbar">
+    <div class="wordmark"><span class="dot"></span>Block</div>
+  </div>
+
+  <div id="stepAuth">
+    <h1>Verify it's you</h1>
+    <p class="lede">A one-time code confirms you're the registered voter for this link, without tying your identity to how you vote — those two things are handled by separate parts of the system.</p>
+    <div class="card">
+      <div id="otpRequest">
+        <p class="small">Tap below to receive your one-time code.</p>
+        <button id="requestOtpBtn" class="primary">Send my code</button>
+      </div>
+      <div id="otpVerify" style="display:none;">
+        <label for="otpInput">Enter the 6-digit code</label>
+        <input type="text" id="otpInput" maxlength="6" placeholder="000000" />
+        <div style="margin-top:14px;"><button id="verifyOtpBtn" class="primary">Continue</button></div>
+      </div>
+      <div id="authNotice"></div>
+    </div>
+  </div>
+
+  <div id="stepBallot" style="display:none;">
+    <h1 id="electionTitle"></h1>
+    <p class="lede" id="electionDesc"></p>
+    <div class="notice info">Your choice is encrypted in your browser before it's sent — Block's server never receives your selection in readable form until the election closes and all votes are tallied together.</div>
+    <div class="candidate-list" id="candidateList"></div>
+    <div style="margin-top:20px;"><button id="submitVoteBtn" class="primary" disabled>Submit encrypted vote</button></div>
+    <div id="voteNotice"></div>
+  </div>
+
+  <div id="stepReceipt" style="display:none;">
+    <h1>Vote received</h1>
+    <div class="notice ok">Your encrypted vote has been recorded. Keep this receipt code — once the election administrator seals the next block, you can use it to confirm your vote's batch was committed to the chain without revealing your choice.</div>
+    <div class="card mono" id="receiptCode" style="font-size:15px;"></div>
+    <a id="verifyReceiptLink" href="#"><button class="primary">Check my receipt on the verify page</button></a>
+  </div>
+</div>
+
+<script src="app.js"></script>
+<script>
+const voterToken = qs("token");
+let electionId = null;
+let sessionToken = null;
+let selectedCandidateId = null;
+
+if (!voterToken) {
+  document.body.innerHTML = "<div class='shell'><div class='notice error'>This voting link is missing its token. Ask your election administrator for a valid link.</div></div>";
+}
+
+document.getElementById("requestOtpBtn").addEventListener("click", async () => {
+  const notice = document.getElementById("authNotice");
+  notice.innerHTML = "";
+  try {
+    const { demoOtp, note } = await api("POST", "/api/auth/request-otp", { voterToken });
+    document.getElementById("otpRequest").style.display = "none";
+    document.getElementById("otpVerify").style.display = "block";
+    notice.appendChild(el("div", { class: "notice warn" }, `${note} Your code: ${demoOtp}`));
+  } catch (e) {
+    notice.appendChild(el("div", { class: "notice error" }, e.message));
+  }
+});
+
+document.getElementById("verifyOtpBtn").addEventListener("click", async () => {
+  const notice = document.getElementById("authNotice");
+  notice.innerHTML = "";
+  const otp = document.getElementById("otpInput").value.trim();
+  try {
+    const res = await api("POST", "/api/auth/verify-otp", { voterToken, otp });
+    sessionToken = res.sessionToken;
+    electionId = res.electionId;
+    await loadBallot();
+    document.getElementById("stepAuth").style.display = "none";
+    document.getElementById("stepBallot").style.display = "block";
+  } catch (e) {
+    notice.appendChild(el("div", { class: "notice error" }, e.message));
+  }
+});
+
+async function loadBallot() {
+  const { election } = await api("GET", `/api/elections/${electionId}`);
+  document.getElementById("electionTitle").textContent = election.title;
+  document.getElementById("electionDesc").textContent = election.description || "Select one candidate below.";
+
+  const publicKey = await importElectionPublicKey(election.publicKeyDerBase64);
+  window.__ballotCtx = { publicKey, id: electionId };
+
+  const list = document.getElementById("candidateList");
+  list.innerHTML = "";
+  election.candidates.forEach((c) => {
+    const option = el("div", { class: "candidate-option" }, [
+      el("div", { class: "candidate-name" }, c.name),
+      c.bio ? el("div", { class: "candidate-bio" }, c.bio) : null,
+    ]);
+    option.addEventListener("click", () => {
+      list.querySelectorAll(".candidate-option").forEach((o) => o.classList.remove("selected"));
+      option.classList.add("selected");
+      selectedCandidateId = c.id;
+      document.getElementById("submitVoteBtn").disabled = false;
+    });
+    list.appendChild(option);
+  });
+}
+
+document.getElementById("submitVoteBtn").addEventListener("click", async () => {
+  const notice = document.getElementById("voteNotice");
+  notice.innerHTML = "";
+  if (!selectedCandidateId) return;
+  try {
+    const { publicKey, id } = window.__ballotCtx;
+    const ciphertext = await encryptVote(publicKey, selectedCandidateId);
+    const { receipt } = await api("POST", `/api/elections/${id}/vote`, { sessionToken, ciphertext });
+    document.getElementById("stepBallot").style.display = "none";
+    document.getElementById("stepReceipt").style.display = "block";
+    document.getElementById("receiptCode").textContent = receipt;
+    document.getElementById("verifyReceiptLink").href = `verify.html?election=${id}&receipt=${receipt}`;
+  } catch (e) {
+    notice.appendChild(el("div", { class: "notice error" }, e.message));
+  }
+});
+</script>
+</body>
+</html>

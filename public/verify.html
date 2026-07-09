@@ -1,0 +1,152 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Verify chain — Block</title>
+<link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+<div class="shell">
+  <div class="topbar">
+    <div class="wordmark"><span class="dot"></span>Block</div>
+    <nav>
+      <a href="index.html">Elections</a>
+      <a id="adminLink" href="#">Manage</a>
+    </nav>
+  </div>
+
+  <h1 id="electionTitle">Verify the chain</h1>
+  <p class="lede">Every sealed block below commits to a Merkle root of the votes in its batch, links to the previous block's hash, and is signed by the ledger's key. Verifying recomputes all of this from the current data on disk — if anything was altered after sealing, the recomputed root won't match what the block committed to, even though the block's own hash still looks self-consistent.</p>
+
+  <div class="card">
+    <button id="verifyBtn" class="primary">Run full verification</button>
+    <div id="overallNotice"></div>
+  </div>
+
+  <h2>Check a specific receipt</h2>
+  <p class="lede" style="margin-top:0;">A voter can paste their receipt code here to confirm their individual vote was committed to a sealed block — without revealing which candidate they chose.</p>
+  <div class="card">
+    <label for="receiptInput">Receipt code</label>
+    <div style="display:flex; gap:8px;">
+      <input type="text" id="receiptInput" placeholder="e.g. e415c1ca-81f6-4cb5-8158-869edc1368ff" />
+      <button id="checkReceiptBtn">Check</button>
+    </div>
+    <div id="receiptResult"></div>
+  </div>
+
+  <h2>Chain</h2>
+  <div class="chain" id="chainContainer"></div>
+</div>
+
+<script src="app.js"></script>
+<script>
+const electionId = qs("election");
+document.getElementById("adminLink").href = `admin.html?election=${electionId}`;
+let latestReport = null;
+
+async function loadHeader() {
+  const { election } = await api("GET", `/api/elections/${electionId}`);
+  document.getElementById("electionTitle").textContent = `Verify — ${election.title}`;
+}
+
+async function loadChain() {
+  const { chain } = await api("GET", `/api/elections/${electionId}/chain`);
+  renderChain(chain, null);
+}
+
+function renderChain(chain, report) {
+  const container = document.getElementById("chainContainer");
+  container.innerHTML = "";
+  if (chain.length === 0) {
+    container.appendChild(el("div", { class: "empty-state" }, "No blocks sealed yet. Seal a batch from the admin page once votes have been cast."));
+    return;
+  }
+
+  chain.forEach((block, i) => {
+    const blockReport = report ? report.blocks.find((b) => b.index === block.index) : null;
+    const ok = blockReport ? blockReport.ok : null;
+    const card = el("div", { class: `block-card ${ok === false ? "broken" : ""}` }, [
+      el("div", { class: "block-head" }, [
+        el("div", { class: "block-index" }, `Block #${block.index}`),
+        blockReport
+          ? el("div", { class: `block-status ${ok ? "verified" : "broken"}` }, [el("span", { class: "dot" }), ok ? "verified" : "tamper detected"])
+          : el("div", { class: "small" }, "not yet checked"),
+      ]),
+      el("dl", { class: "block-fields" }, [
+        el("dt", {}, "Timestamp"), el("dd", {}, block.timestamp),
+        el("dt", {}, "Votes in batch"), el("dd", {}, String(block.voteCount)),
+        el("dt", {}, "Previous hash"), el("dd", {}, shortHash(block.previousHash, 16)),
+        el("dt", {}, "Merkle root"), el("dd", {}, shortHash(block.merkleRoot, 16)),
+        el("dt", {}, "Block hash"), el("dd", {}, shortHash(block.hash, 16)),
+        el("dt", {}, "Signature"), el("dd", {}, shortHash(block.signature, 16)),
+      ]),
+      blockReport && !ok
+        ? el("div", { class: "notice error", style: "margin-top:12px;" }, [
+            el("div", {}, "Failed checks:"),
+            ...Object.entries(blockReport.checks)
+              .filter(([, v]) => !v)
+              .map(([k]) => el("div", { class: "check-fail" }, `✕ ${k}`)),
+          ])
+        : null,
+    ]);
+    container.appendChild(card);
+    if (i < chain.length - 1) container.appendChild(el("div", { class: "thread" }));
+  });
+}
+
+document.getElementById("verifyBtn").addEventListener("click", async () => {
+  const notice = document.getElementById("overallNotice");
+  notice.innerHTML = "";
+  const { report } = await api("GET", `/api/elections/${electionId}/verify`);
+  latestReport = report;
+  const { chain } = await api("GET", `/api/elections/${electionId}/chain`);
+  renderChain(chain, report);
+  notice.appendChild(
+    el("div", { class: `notice ${report.valid ? "ok" : "error"}` },
+      report.valid
+        ? "Chain integrity confirmed. Every block's committed Merkle root matches the current underlying vote data."
+        : "Tampering detected — one or more blocks' committed data no longer matches what's currently stored. See the flagged block(s) below."
+    )
+  );
+});
+
+async function checkReceipt(receiptId) {
+  const box = document.getElementById("receiptResult");
+  box.innerHTML = "";
+  if (!receiptId) return;
+  try {
+    const data = await api("GET", `/api/elections/${electionId}/receipt/${encodeURIComponent(receiptId)}`);
+    if (data.status === "not_found") {
+      box.appendChild(el("div", { class: "notice error" }, "No vote found for this receipt code in this election."));
+    } else if (data.status === "pending") {
+      box.appendChild(el("div", { class: "notice warn" }, `Your vote was recorded at ${fmtTime(data.submittedAt)} but hasn't been sealed into a block yet — check back after the administrator seals the next batch.`));
+    } else if (data.status === "inconsistent") {
+      box.appendChild(el("div", { class: "notice error" }, "This vote is marked sealed but isn't referenced by any block — this itself is worth flagging as an integrity issue."));
+    } else if (data.status === "sealed") {
+      box.appendChild(el("div", { class: `notice ${data.blockVerified ? "ok" : "error"}` },
+        data.blockVerified
+          ? `Confirmed: your vote is committed in Block #${data.blockIndex} (sealed ${fmtTime(data.blockTimestamp)}), and that block's integrity check passes.`
+          : `Your vote is recorded in Block #${data.blockIndex}, but that block is currently FAILING integrity verification — its committed data no longer matches what's stored. This does not necessarily mean your specific vote was the one altered, only that something in that batch was.`
+      ));
+    }
+  } catch (e) {
+    box.appendChild(el("div", { class: "notice error" }, e.message));
+  }
+}
+
+document.getElementById("checkReceiptBtn").addEventListener("click", () => {
+  checkReceipt(document.getElementById("receiptInput").value.trim());
+});
+
+const prefillReceipt = qs("receipt");
+if (prefillReceipt) {
+  document.getElementById("receiptInput").value = prefillReceipt;
+  checkReceipt(prefillReceipt);
+}
+
+loadHeader();
+loadChain();
+</script>
+</body>
+</html>

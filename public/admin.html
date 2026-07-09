@@ -1,0 +1,133 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Manage election — Block</title>
+<link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+<div class="shell">
+  <div class="topbar">
+    <div class="wordmark"><span class="dot"></span>Block</div>
+    <nav>
+      <a href="index.html">Elections</a>
+      <a id="verifyLink" href="#">Verify chain</a>
+      <a id="resultsLink" href="#">Results</a>
+    </nav>
+  </div>
+
+  <div id="header"></div>
+
+  <h2>Register voters</h2>
+  <div class="card">
+    <label>Voter labels (one per line — name, email, or matric number)</label>
+    <textarea id="voterLabels" placeholder="ANYAKA/SC/2023/041&#10;OKONKWO/SC/2023/017&#10;..."></textarea>
+    <div style="margin-top:12px;"><button id="registerBtn" class="primary">Generate voting links</button></div>
+    <div id="registerNotice"></div>
+    <div id="voterLinks"></div>
+  </div>
+
+  <h2>Ledger operations</h2>
+  <div class="card">
+    <p class="small">Unsealed votes sit in the datastore until an admin seals them into the next block. In a live election you'd seal periodically (e.g. every few minutes); here it's a manual action so the batching step is visible for demonstration.</p>
+    <div id="ledgerStats" class="small" style="margin:14px 0;"></div>
+    <div style="display:flex; gap:10px; flex-wrap:wrap;">
+      <button id="sealBtn">Seal current batch into a block</button>
+      <button id="closeBtn" class="primary">Close election &amp; tally</button>
+      <button id="tamperBtn" class="danger">⚠ Simulate tamper (demo)</button>
+    </div>
+    <div id="ledgerNotice"></div>
+  </div>
+</div>
+
+<script src="app.js"></script>
+<script>
+const electionId = qs("election");
+document.getElementById("verifyLink").href = `verify.html?election=${electionId}`;
+document.getElementById("resultsLink").href = `results.html?election=${electionId}`;
+
+async function loadHeader() {
+  const { election } = await api("GET", `/api/elections/${electionId}`);
+  const header = document.getElementById("header");
+  header.innerHTML = "";
+  header.appendChild(el("h1", {}, election.title));
+  header.appendChild(el("p", { class: "lede" }, election.description || "No description provided."));
+  header.appendChild(el("span", { class: `badge ${election.status}` }, [el("span", { class: "dot" }), election.status]));
+  const list = el("div", { style: "margin-top:16px;" });
+  election.candidates.forEach((c) => list.appendChild(el("div", { class: "small" }, `• ${c.name}`)));
+  header.appendChild(list);
+  window.__election = election;
+}
+
+async function refreshLedgerStats() {
+  const { chain } = await api("GET", `/api/elections/${electionId}/chain`);
+  const stats = document.getElementById("ledgerStats");
+  const sealedVotes = chain.reduce((sum, b) => sum + b.voteCount, 0);
+  stats.textContent = `${chain.length} block(s) sealed · ${sealedVotes} votes committed to the chain.`;
+}
+
+document.getElementById("registerBtn").addEventListener("click", async () => {
+  const notice = document.getElementById("registerNotice");
+  const linksBox = document.getElementById("voterLinks");
+  notice.innerHTML = ""; linksBox.innerHTML = "";
+  const labels = document.getElementById("voterLabels").value
+    .split("\n").map((l) => l.trim()).filter(Boolean);
+  if (labels.length === 0) return notice.appendChild(el("div", { class: "notice error" }, "Enter at least one voter label."));
+
+  try {
+    const { voters } = await api("POST", `/api/elections/${electionId}/voters`, { labels });
+    notice.appendChild(el("div", { class: "notice ok" }, `${voters.length} voting link(s) generated. Distribute each link only to its matching voter.`));
+    voters.forEach((v) => {
+      const full = `${location.origin}${v.votingLink}`;
+      linksBox.appendChild(el("div", { class: "card", style: "padding:12px 16px;" }, [
+        el("div", {}, v.label),
+        el("div", { class: "mono small" }, full),
+      ]));
+    });
+  } catch (e) {
+    notice.appendChild(el("div", { class: "notice error" }, e.message));
+  }
+});
+
+document.getElementById("sealBtn").addEventListener("click", async () => {
+  const notice = document.getElementById("ledgerNotice");
+  notice.innerHTML = "";
+  try {
+    const { block } = await api("POST", `/api/elections/${electionId}/seal-batch`);
+    notice.appendChild(el("div", { class: "notice ok" }, `Block #${block.index} sealed — ${block.voteCount} vote(s), Merkle root ${shortHash(block.merkleRoot)}.`));
+    refreshLedgerStats();
+  } catch (e) {
+    notice.appendChild(el("div", { class: "notice error" }, e.message));
+  }
+});
+
+document.getElementById("closeBtn").addEventListener("click", async () => {
+  const notice = document.getElementById("ledgerNotice");
+  notice.innerHTML = "";
+  if (!confirm("Close this election and publish the tally? This cannot be undone.")) return;
+  try {
+    const { results } = await api("POST", `/api/elections/${electionId}/close`);
+    notice.appendChild(el("div", { class: "notice ok" }, `Election closed. ${results.totalVotes} vote(s) tallied. View the results page for the breakdown.`));
+    loadHeader(); refreshLedgerStats();
+  } catch (e) {
+    notice.appendChild(el("div", { class: "notice error" }, e.message));
+  }
+});
+
+document.getElementById("tamperBtn").addEventListener("click", async () => {
+  const notice = document.getElementById("ledgerNotice");
+  notice.innerHTML = "";
+  try {
+    const { tamperedVoteId, note } = await api("POST", `/api/elections/${electionId}/simulate-tamper`);
+    notice.appendChild(el("div", { class: "notice warn" }, `${note} Affected vote: ${shortHash(tamperedVoteId, 6)}. Open the verify page to see this get caught.`));
+  } catch (e) {
+    notice.appendChild(el("div", { class: "notice error" }, e.message));
+  }
+});
+
+loadHeader();
+refreshLedgerStats();
+</script>
+</body>
+</html>

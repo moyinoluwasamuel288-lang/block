@@ -1,0 +1,12 @@
+{
+  "name": "block",
+  "version": "0.1.0",
+  "description": "Research prototype: hash-chained, verifiable electronic voting for small/medium elections.",
+  "main": "server/index.js",
+  "scripts": {
+    "start": "node server/index.js"
+  },
+  "dependencies": {
+    "express": "^4.19.2"
+  }
+}

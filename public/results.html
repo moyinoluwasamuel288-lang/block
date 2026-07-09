@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Results — Block</title>
+<link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+<div class="shell">
+  <div class="topbar">
+    <div class="wordmark"><span class="dot"></span>Block</div>
+    <nav>
+      <a href="index.html">Elections</a>
+      <a id="verifyLink" href="#">Verify chain</a>
+    </nav>
+  </div>
+  <div id="content"></div>
+</div>
+
+<script src="app.js"></script>
+<script>
+const electionId = qs("election");
+document.getElementById("verifyLink").href = `verify.html?election=${electionId}`;
+
+async function load() {
+  const content = document.getElementById("content");
+  try {
+    const { election, result } = await api("GET", `/api/elections/${electionId}/results`);
+    content.appendChild(el("h1", {}, election.title));
+    content.appendChild(el("p", { class: "lede" }, `Published ${fmtTime(result.publishedAt)} · ${result.totalVotes} total votes`));
+
+    const max = Math.max(1, ...Object.values(result.tally));
+    election.candidates
+      .slice()
+      .sort((a, b) => (result.tally[b.id] || 0) - (result.tally[a.id] || 0))
+      .forEach((c) => {
+        const count = result.tally[c.id] || 0;
+        const pct = Math.round((count / max) * 100);
+        content.appendChild(el("div", { class: "result-bar-row" }, [
+          el("div", { class: "result-bar-label" }, [el("span", {}, c.name), el("span", { class: "mono" }, `${count}`)]),
+          el("div", { class: "result-bar-track" }, el("div", { class: "result-bar-fill", style: `width:${pct}%` })),
+        ]));
+      });
+
+    if (result.failures && result.failures.length > 0) {
+      content.appendChild(el("div", { class: "notice warn", style: "margin-top:20px;" },
+        `${result.failures.length} vote(s) could not be decrypted and were excluded from the tally — this can indicate tampering with the stored ciphertext prior to close. Run the verify page to check.`));
+    }
+  } catch (e) {
+    content.appendChild(el("h1", {}, "Results not available"));
+    content.appendChild(el("div", { class: "notice info" }, "This election hasn't been closed yet, or has no published results."));
+  }
+}
+load();
+</script>
+</body>
+</html>
